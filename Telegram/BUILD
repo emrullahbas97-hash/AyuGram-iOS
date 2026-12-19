@@ -65,6 +65,7 @@ load(
     "telegram_team_id",
     "telegram_enable_icloud",
     "telegram_enable_siri",
+    "telegram_app_name", # MARK: AyuGram
 )
 
 load("@build_bazel_rules_apple//apple:resources.bzl",
@@ -293,19 +294,52 @@ filegroup(
     visibility = ["//visibility:public"], # MARK: Swiftgram
 )
 
-filegroup(
-    name = "AppIntentVocabularyResources",
-    srcs = glob([
+# MARK: AyuGram
+# The localized Info.plist strings and the Siri vocabulary name the app. Bundle copies that carry
+# the configured app name ("app_name" in the build configuration json) instead of the sources.
+# With the default name the copies are identical to the sources.
+branded_resource_sources = {
+    "AppIntentVocabulary.plist": glob([
         "Telegram-iOS/*.lproj/AppIntentVocabulary.plist",
     ], exclude = ["Telegram-iOS/*.lproj/**/.*"]),
+    "InfoPlist.strings": glob([
+        "Telegram-iOS/*.lproj/InfoPlist.strings",
+    ], exclude = ["Telegram-iOS/*.lproj/**/.*"]),
+}
+
+# A localized CFBundleDisplayName would override the configured name on that locale.
+branded_resource_drop_display_name = "" if telegram_app_name == "Swiftgram" else "-e '/^\"CFBundleDisplayName\"/d' "
+
+[
+    genrule(
+        name = "Branded_{}_{}".format(file_name.replace(".", "_"), source.split("/")[1].replace(".lproj", "")),
+        srcs = [source],
+        outs = ["BrandedResources/{}/{}".format(source.split("/")[1], file_name)],
+        cmd = "LC_ALL=C sed {drop}-e 's/Swiftgram/{app_name}/g' $< > $@".format(
+            drop = branded_resource_drop_display_name if file_name == "InfoPlist.strings" else "",
+            app_name = telegram_app_name,
+        ),
+    )
+    for file_name, sources in branded_resource_sources.items()
+    for source in sources
+]
+
+filegroup(
+    name = "AppIntentVocabularyResources",
+    srcs = [
+        "BrandedResources/{}/AppIntentVocabulary.plist".format(source.split("/")[1])
+        for source in branded_resource_sources["AppIntentVocabulary.plist"]
+    ],
 )
 
 filegroup(
     name = "InfoPlistStringResources",
-    srcs = glob([
-        "Telegram-iOS/*.lproj/InfoPlist.strings",
-    ], exclude = ["Telegram-iOS/*.lproj/**/.*"]),
+    srcs = [
+        "BrandedResources/{}/InfoPlist.strings".format(source.split("/")[1])
+        for source in branded_resource_sources["InfoPlist.strings"]
+    ],
 )
+#
 
 filegroup(
     name = "Icons",
@@ -662,8 +696,10 @@ plist_fragment(
     template =
     """
     <key>CFBundleDisplayName</key>
-    <string>Swiftgram</string>
-    """
+    <string>{telegram_app_name}</string>
+    """.format(
+        telegram_app_name = telegram_app_name, # MARK: AyuGram
+    )
 )
 #
 
@@ -1063,7 +1099,7 @@ plist_fragment(
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}.Share</string>
     <key>CFBundleName</key>
-    <string>Swiftgram</string>
+    <string>{telegram_app_name}</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>NSExtension</key>
@@ -1100,6 +1136,7 @@ plist_fragment(
     </dict>
     """.format(
         telegram_bundle_id = telegram_bundle_id,
+        telegram_app_name = telegram_app_name, # MARK: AyuGram
     )
 )
 #
@@ -1170,7 +1207,7 @@ plist_fragment(
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}.NotificationContent</string>
     <key>CFBundleName</key>
-    <string>Swiftgram</string>
+    <string>{telegram_app_name}</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>NSExtension</key>
@@ -1192,6 +1229,7 @@ plist_fragment(
     </dict>
     """.format(
         telegram_bundle_id = telegram_bundle_id,
+        telegram_app_name = telegram_app_name, # MARK: AyuGram
     )
 )
 #
@@ -1280,7 +1318,7 @@ plist_fragment(
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}.Widget</string>
     <key>CFBundleName</key>
-    <string>Swiftgram</string>
+    <string>{telegram_app_name}</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>NSExtension</key>
@@ -1294,6 +1332,7 @@ plist_fragment(
     </array>
     """.format(
         telegram_bundle_id = telegram_bundle_id,
+        telegram_app_name = telegram_app_name, # MARK: AyuGram
     )
 )
 #
@@ -1399,7 +1438,7 @@ plist_fragment(
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}.SiriIntents</string>
     <key>CFBundleName</key>
-    <string>Swiftgram</string>
+    <string>{telegram_app_name}</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>NSExtension</key>
@@ -1428,6 +1467,7 @@ plist_fragment(
     </dict>
     """.format(
         telegram_bundle_id = telegram_bundle_id,
+        telegram_app_name = telegram_app_name, # MARK: AyuGram
     )
 )
 #
@@ -1565,9 +1605,9 @@ plist_fragment(
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}.SGActionRequestHandler</string>
     <key>CFBundleName</key>
-    <string>Swiftgram</string>
+    <string>{telegram_app_name}</string>
     <key>CFBundleDisplayName</key>
-    <string>Open in Swiftgram</string>
+    <string>Open in {telegram_app_name}</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
 	<key>NSExtension</key>
@@ -1607,6 +1647,7 @@ plist_fragment(
 	</dict>
     """.format(
         telegram_bundle_id = telegram_bundle_id,
+        telegram_app_name = telegram_app_name, # MARK: AyuGram
     )
 )
 
@@ -1705,7 +1746,7 @@ plist_fragment(
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}.BroadcastUpload</string>
     <key>CFBundleName</key>
-    <string>Swiftgram</string>
+    <string>{telegram_app_name}</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>NSExtension</key>
@@ -1719,6 +1760,7 @@ plist_fragment(
     </dict>
     """.format(
         telegram_bundle_id = telegram_bundle_id,
+        telegram_app_name = telegram_app_name, # MARK: AyuGram
     )
 )
 #
@@ -1801,7 +1843,7 @@ plist_fragment(
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}.NotificationService</string>
     <key>CFBundleName</key>
-    <string>Swiftgram</string>
+    <string>{telegram_app_name}</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>NSExtension</key>
@@ -1819,7 +1861,8 @@ plist_fragment(
         </dict>
     </dict>
     """.format(
-        telegram_bundle_id = telegram_bundle_id
+        telegram_bundle_id = telegram_bundle_id,
+        telegram_app_name = telegram_app_name, # MARK: AyuGram
     )
 )
 #
@@ -1872,11 +1915,11 @@ plist_fragment(
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Swiftgram</string>
+    <string>{telegram_app_name}</string>
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}</string>
     <key>CFBundleName</key>
-    <string>Swiftgram</string>
+    <string>{telegram_app_name}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleSignature</key>
@@ -1934,17 +1977,17 @@ plist_fragment(
     <key>NSCameraUsageDescription</key>
     <string>We need this so that you can take and share photos and videos.</string>
     <key>NSContactsUsageDescription</key>
-    <string>Swiftgram stores your contacts heavily encrypted in the Telegram cloud to let you connect with your friends across all your devices.</string>
+    <string>{telegram_app_name} stores your contacts heavily encrypted in the Telegram cloud to let you connect with your friends across all your devices.</string>
     <key>NSFaceIDUsageDescription</key>
     <string>You can use Face ID to unlock the app.</string>
     <key>NSLocationAlwaysUsageDescription</key>
-    <string>When you send your location to your friends, Swiftgram needs access to show them a map. You also need this to send locations from an Apple Watch.</string>
+    <string>When you send your location to your friends, {telegram_app_name} needs access to show them a map. You also need this to send locations from an Apple Watch.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>When you send your location to your friends, Swiftgram needs access to show them a map.</string>
+    <string>When you send your location to your friends, {telegram_app_name} needs access to show them a map.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>We need this so that you can record and share voice messages and videos with sound.</string>
     <key>NSMotionUsageDescription</key>
-    <string>When you send your location to your friends, Swiftgram needs access to show them a map.</string>
+    <string>When you send your location to your friends, {telegram_app_name} needs access to show them a map.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>We need this so that you can share photos and videos from your photo library.</string>
     <key>NSPhotoLibraryUsageDescription</key>
@@ -2051,6 +2094,7 @@ plist_fragment(
     <true/>
     """.format(
         telegram_bundle_id = telegram_bundle_id,
+        telegram_app_name = telegram_app_name, # MARK: AyuGram
     )
 )
 #
@@ -2085,6 +2129,7 @@ ios_application(
     bundle_id = "{telegram_bundle_id}".format(
         telegram_bundle_id = telegram_bundle_id,
     ),
+    bundle_name = telegram_app_name, # MARK: AyuGram (the .app and executable name; the target keeps its name)
     families = ["iphone", "ipad"],
     minimum_os_version = minimum_os_version,
     provisioning_profile = select({
