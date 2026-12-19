@@ -1,0 +1,273 @@
+name: AyuGram CI
+
+# Faz 0 - bulut build hatti.
+# Swiftgram'in hazir Make.py + Bazel akisini GitHub Actions macOS runner'da calistirir
+# ve .ipa'yi build artifact olarak yukler. Mevcut build.yml'e dokunmaz (additive).
+#
+# Imzalama: build-system/fake-codesigning (self-signed). Bu IPA cihaza KURULMAZ ve
+# App Store'a GITMEZ; gercek imzalama/yukleme ayri bir fazda yapilir.
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Build configuration"
+        type: choice
+        default: release_arm64
+        options:
+          - release_arm64
+          - debug_arm64
+      build_number:
+        description: "Build number (bos = build_number_offset + run number)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ayugram-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build IPA (${{ inputs.configuration }})
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      CONFIGURATION: ${{ inputs.configuration }}
+      BAZEL_DISK_CACHE: /Users/runner/telegram-bazel-cache
+      ARTIFACTS_DIR: ${{ github.workspace }}/build/artifacts
+
+    steps:
+      - name: Checkout (shallow, submodules --depth 1)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Select Xcode from versions.json
+        run: |
+          set -euo pipefail
+          XCODE_VERSION=$(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')
+          XCODE_APP="/Applications/Xcode_${XCODE_VERSION}.app"
+          if [ ! -d "$XCODE_APP" ]; then
+            echo "::error::Xcode ${XCODE_VERSION} bu runner imajinda yok. Kurulu olanlar:"
+            ls -d /Applications/Xcode*.app || true
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+          echo "XCODE_VERSION=$XCODE_VERSION" >> "$GITHUB_ENV"
+          echo "XCODE_APP=$XCODE_APP" >> "$GITHUB_ENV"
+
+      - name: Free disk space on the runner
+        run: |
+          set -uo pipefail
+          echo "== once"; df -h /
+          KEEP=$(cd "$XCODE_APP" && pwd -P)
+          # Kullanilmayan Xcode surumleri (her biri ~10-15 GB)
+          for app in /Applications/Xcode*.app; do
+            [ -e "$app" ] || [ -L "$app" ] || continue
+            real=$(cd "$app" 2>/dev/null && pwd -P || true)
+            if [ "$real" != "$KEEP" ]; then
+              echo "removing $app"
+              sudo rm -rf "$app" || true
+            fi
+          done
+          # Bu build'in kullanmadigi SDK/arac zincirleri
+          for p in \
+            "$HOME/Library/Android" \
+            "$HOME/.dotnet" \
+            /usr/local/share/dotnet \
+            "$HOME/hostedtoolcache/CodeQL" \
+            "$HOME/hostedtoolcache/go" \
+            "$HOME/hostedtoolcache/Ruby" \
+            "$HOME/hostedtoolcache/node" \
+            "$HOME/hostedtoolcache/PyPy" \
+            "$HOME/.ghcup"; do
+            if [ -e "$p" ]; then
+              echo "removing $p"
+              sudo rm -rf "$p" || true
+            fi
+          done
+          echo "== sonra"; df -h /
+          sysctl -n hw.ncpu hw.memsize || true
+
+      - name: Restore Bazel disk cache
+        id: bazel-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.BAZEL_DISK_CACHE }}
+          key: bazel-disk-${{ inputs.configuration }}-xcode${{ env.XCODE_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            bazel-disk-${{ inputs.configuration }}-xcode${{ env.XCODE_VERSION }}-
+
+      - name: Prepare build configuration
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$BAZEL_DISK_CACHE"
+          touch "$RUNNER_TEMP/build-start-marker"
+
+          CI_CONFIGURATION_PATH="$RUNNER_TEMP/ayugram-ci-configuration.json"
+          export CI_CONFIGURATION_PATH
+          python3 - <<'PY'
+          import json, os
+
+          # Taban: kaynaktaki hazir yapilandirma. bundle_id/team_id, fake-codesigning
+          # profilleriyle eslesmek zorunda oldugu icin bu fazda degistirilmiyor.
+          with open('build-system/appstore-configuration.json') as f:
+              cfg = json.load(f)
+
+          api_id = os.environ.get('TELEGRAM_API_ID', '').strip()
+          api_hash = os.environ.get('TELEGRAM_API_HASH', '').strip()
+          if api_id and api_hash:
+              cfg['api_id'] = api_id
+              cfg['api_hash'] = api_hash
+              source = 'secrets'
+              print('api_id/api_hash: GitHub Secrets (TELEGRAM_API_ID / TELEGRAM_API_HASH)')
+          else:
+              source = 'sample'
+              print('::warning title=Ornek api_id kullaniliyor::TELEGRAM_API_ID / TELEGRAM_API_HASH secret\'lari tanimli degil. '
+                    'Build, kaynaktaki ornek api_id ile yalnizca hatti dogrulamak icin yapiliyor; bu IPA dagitilmamali.')
+
+          # Swiftgram'in Make.py'si bu anahtari zorunlu tutuyor.
+          cfg.setdefault('sg_config', '')
+
+          with open(os.environ['CI_CONFIGURATION_PATH'], 'w') as f:
+              json.dump(cfg, f, indent=1)
+
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write('API_SOURCE={}\n'.format(source))
+          PY
+
+          if [ -n "${INPUT_BUILD_NUMBER:-}" ]; then
+            BUILD_NUMBER="$INPUT_BUILD_NUMBER"
+          else
+            BUILD_NUMBER=$(( $(cat build_number_offset) + GITHUB_RUN_NUMBER ))
+          fi
+          case "$BUILD_NUMBER" in
+            ''|*[!0-9]*) echo "::error::build_number sayi olmali: '$BUILD_NUMBER'"; exit 1 ;;
+          esac
+          APP_VERSION=$(python3 -c 'import json;print(json.load(open("versions.json"))["app"])')
+
+          echo "CI_CONFIGURATION_PATH=$CI_CONFIGURATION_PATH" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          echo "Version $APP_VERSION ($BUILD_NUMBER), configuration $CONFIGURATION"
+
+      - name: Build the app (Make.py / Bazel)
+        id: build
+        timeout-minutes: 300
+        run: |
+          set -euo pipefail
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+
+          python3 -u build-system/Make/Make.py \
+            --cacheDir="$BAZEL_DISK_CACHE" \
+            build \
+            --configurationPath="$CI_CONFIGURATION_PATH" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration="$CONFIGURATION" \
+            --buildNumber="$BUILD_NUMBER" \
+            --outputBuildArtifactsPath="$ARTIFACTS_DIR" \
+            2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Summarize build output
+        if: success()
+        run: |
+          set -euo pipefail
+          ls -la "$ARTIFACTS_DIR"
+          IPA="$ARTIFACTS_DIR/Swiftgram.ipa"
+          test -s "$IPA"
+          SIZE=$(du -h "$IPA" | cut -f1)
+          SHA=$(shasum -a 256 "$IPA" | cut -d' ' -f1)
+          unzip -l "$IPA" | tail -n 3
+          if [ "$API_SOURCE" = "secrets" ]; then
+            SUFFIX=""
+            API_NOTE="GitHub Secrets"
+          else
+            SUFFIX="-PIPELINE-TEST"
+            API_NOTE="kaynaktaki ornek api_id (yalnizca hat dogrulamasi, dagitilmamali)"
+          fi
+          echo "ARTIFACT_NAME=AyuGram-${APP_VERSION}-${BUILD_NUMBER}-${CONFIGURATION}${SUFFIX}" >> "$GITHUB_ENV"
+          {
+            echo "### AyuGram IPA"
+            echo ""
+            echo "| | |"
+            echo "|-|-|"
+            echo "| Surum | ${APP_VERSION} (${BUILD_NUMBER}) |"
+            echo "| Configuration | ${CONFIGURATION} |"
+            echo "| Xcode | ${XCODE_VERSION} |"
+            echo "| api_id kaynagi | ${API_NOTE} |"
+            echo "| Imza | fake-codesigning (self-signed, kurulamaz) |"
+            echo "| IPA boyutu | ${SIZE} |"
+            echo "| SHA-256 | \`${SHA}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report build failure
+        if: failure() && steps.build.conclusion == 'failure'
+        run: |
+          LOG="$RUNNER_TEMP/build.log"
+          [ -f "$LOG" ] || exit 0
+          {
+            echo "### Build hatasi"
+            echo ""
+            echo '```'
+            grep -n -E "error:|ERROR:|FAILED:|fatal error|Killed|No space left" "$LOG" | head -n 80 || true
+            echo '```'
+            echo ""
+            echo "Son 60 satir:"
+            echo '```'
+            tail -n 60 "$LOG"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Disk usage after build
+        if: always()
+        run: |
+          df -h / || true
+          du -sh "$BAZEL_DISK_CACHE" 2>/dev/null || true
+
+      - name: Prune Bazel disk cache
+        if: success()
+        run: |
+          # Bazel, kullandigi cache girdilerinin mtime'ini gunceller. Cache buyuduyse
+          # bu build'de hic dokunulmayan girdileri at (GitHub cache kotasi 10 GB).
+          SIZE_KB=$(du -sk "$BAZEL_DISK_CACHE" | cut -f1)
+          if [ "$SIZE_KB" -gt $((7 * 1024 * 1024)) ]; then
+            find "$BAZEL_DISK_CACHE" -type f ! -newer "$RUNNER_TEMP/build-start-marker" -delete || true
+            du -sh "$BAZEL_DISK_CACHE" || true
+          fi
+
+      - name: Save Bazel disk cache
+        if: always() && steps.bazel-cache.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.BAZEL_DISK_CACHE }}
+          key: ${{ steps.bazel-cache.outputs.cache-primary-key }}
+
+      - name: Upload IPA
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.ARTIFACTS_DIR }}/Swiftgram.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Upload dSYMs
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT_NAME }}-dSYMs
+          path: ${{ env.ARTIFACTS_DIR }}/Swiftgram.DSYMs.zip
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 14
