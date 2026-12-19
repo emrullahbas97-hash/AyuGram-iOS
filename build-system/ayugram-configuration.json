@@ -1,0 +1,15 @@
+{
+	"app_name": "AyuGram",
+	"bundle_id": "com.ayugram.app",
+	"api_id": "{! CI: TELEGRAM_API_ID secret - get one at https://my.telegram.org/apps !}",
+	"api_hash": "{! CI: TELEGRAM_API_HASH secret - get one at https://my.telegram.org/apps !}",
+	"team_id": "{! CI: APPLE_TEAM_ID repository variable !}",
+	"is_internal_build": "false",
+	"is_appstore_build": "true",
+	"appstore_id": "0",
+	"app_specific_url_scheme": "tg",
+	"premium_iap_product_id": "",
+	"enable_siri": true,
+	"enable_icloud": true,
+	"sg_config": ""
+}
