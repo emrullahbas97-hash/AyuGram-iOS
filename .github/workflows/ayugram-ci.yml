@@ -4,9 +4,10 @@ name: AyuGram CI
 # Swiftgram'in hazir Make.py + Bazel akisini GitHub Actions macOS runner'da calistirir
 # ve .ipa'yi build artifact olarak yukler. Mevcut build.yml'e dokunmaz (additive).
 #
-# Imzalama: build-system/fake-codesigning (self-signed; profiller CI'da yeni tarihle
-# yeniden imzalanir). Bu IPA cihaza KURULMAZ ve
-# App Store'a GITMEZ; gercek imzalama/yukleme ayri bir fazda yapilir.
+# Marka/bundle id: build-system/ayugram-configuration.json (app_name, bundle_id).
+# Imzalama: build-system/fake-codesigning (self-signed). Profiller CI'da gecici klasorde
+# yeni tarihle ve yapilandirmadaki bundle id / team id icin yeniden imzalanir.
+# Bu IPA cihaza KURULMAZ ve App Store'a GITMEZ; gercek imzalama/yukleme ayri bir fazda yapilir.
 
 on:
   workflow_dispatch:
@@ -108,6 +109,7 @@ jobs:
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           set -euo pipefail
@@ -117,11 +119,10 @@ jobs:
           CI_CONFIGURATION_PATH="$RUNNER_TEMP/ayugram-ci-configuration.json"
           export CI_CONFIGURATION_PATH
           python3 - <<'PY'
-          import json, os
+          import json, os, plistlib, subprocess
 
-          # Taban: kaynaktaki hazir yapilandirma. bundle_id/team_id, fake-codesigning
-          # profilleriyle eslesmek zorunda oldugu icin bu fazda degistirilmiyor.
-          with open('build-system/appstore-configuration.json') as f:
+          # Marka sabitleri (app_name, bundle_id, ...) repodaki AyuGram yapilandirmasindan gelir.
+          with open('build-system/ayugram-configuration.json') as f:
               cfg = json.load(f)
 
           api_id = os.environ.get('TELEGRAM_API_ID', '').strip()
@@ -132,9 +133,28 @@ jobs:
               source = 'secrets'
               print('api_id/api_hash: GitHub Secrets (TELEGRAM_API_ID / TELEGRAM_API_HASH)')
           else:
+              # Secret'lar yoksa hatti dogrulamak icin kaynaktaki ornek deger kullanilir.
+              with open('build-system/appstore-configuration.json') as f:
+                  sample = json.load(f)
+              cfg['api_id'] = sample['api_id']
+              cfg['api_hash'] = sample['api_hash']
               source = 'sample'
               print('::warning title=Ornek api_id kullaniliyor::TELEGRAM_API_ID / TELEGRAM_API_HASH secret\'lari tanimli degil. '
                     'Build, kaynaktaki ornek api_id ile yalnizca hatti dogrulamak icin yapiliyor; bu IPA dagitilmamali.')
+
+          team_id = os.environ.get('APPLE_TEAM_ID', '').strip()
+          if team_id:
+              print('team_id: APPLE_TEAM_ID repository variable')
+          else:
+              # Gercek imzalama henuz yok: sahte imzalama profillerinin team id'si kullanilir.
+              profile = plistlib.loads(subprocess.run(
+                  ['/usr/bin/openssl', 'smime', '-inform', 'der', '-verify', '-noverify',
+                   '-in', 'build-system/fake-codesigning/profiles/Telegram.mobileprovision'],
+                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout)
+              team_id = profile['TeamIdentifier'][0]
+              print('team_id: APPLE_TEAM_ID tanimli degil, fake-codesigning team id kullaniliyor')
+          cfg['team_id'] = team_id
+          print('app_name: {}, bundle_id: {}, team_id: {}'.format(cfg['app_name'], cfg['bundle_id'], team_id))
 
           # Swiftgram'in Make.py'si bu anahtari zorunlu tutuyor.
           cfg.setdefault('sg_config', '')
@@ -144,6 +164,9 @@ jobs:
 
           with open(os.environ['GITHUB_ENV'], 'a') as f:
               f.write('API_SOURCE={}\n'.format(source))
+              f.write('APP_NAME={}\n'.format(cfg['app_name']))
+              f.write('APP_BUNDLE_ID={}\n'.format(cfg['bundle_id']))
+              f.write('APP_TEAM_ID={}\n'.format(team_id))
           PY
 
           if [ -n "${INPUT_BUILD_NUMBER:-}" ]; then
@@ -165,12 +188,13 @@ jobs:
         run: |
           set -euo pipefail
           # build-system/fake-codesigning icindeki dogrulama profillerinin suresi dolmus
-          # (rules_apple suresi gecmis profili reddediyor). Repodaki dosyalara dokunmadan,
-          # ayni profilleri ayni self-signed sertifikayla yeni tarihle yeniden imzala.
+          # (rules_apple suresi gecmis profili reddediyor) ve Telegram'in bundle id'si icin
+          # yazilmislar. Repodaki dosyalara dokunmadan, ayni profilleri ayni self-signed
+          # sertifikayla yeni tarihle ve yapilandirmadaki bundle id / team id icin yeniden imzala.
           FAKE_CODESIGNING_DIR="$RUNNER_TEMP/fake-codesigning"
           mkdir -p "$FAKE_CODESIGNING_DIR"
           cp -R build-system/fake-codesigning/certs "$FAKE_CODESIGNING_DIR/certs"
-          python3 - build-system/fake-codesigning "$FAKE_CODESIGNING_DIR" <<'PY'
+          python3 - build-system/fake-codesigning "$FAKE_CODESIGNING_DIR" "$APP_BUNDLE_ID" "$APP_TEAM_ID" <<'PY'
           import datetime, os, plistlib, subprocess, sys
 
           OPENSSL = '/usr/bin/openssl'
@@ -181,7 +205,18 @@ jobs:
                   sys.exit('{} failed: {}'.format(' '.join(args[:3]), result.stderr.decode('utf-8', 'replace')))
               return result.stdout
 
-          source_dir, dest_dir = sys.argv[1], sys.argv[2]
+          source_dir, dest_dir, new_bundle_id, new_team_id = sys.argv[1:5]
+
+          def retarget(value, replacements):
+              if isinstance(value, str):
+                  for old, new in replacements:
+                      value = value.replace(old, new)
+                  return value
+              if isinstance(value, list):
+                  return [retarget(item, replacements) for item in value]
+              if isinstance(value, dict):
+                  return {key: retarget(item, replacements) for key, item in value.items()}
+              return value
           p12 = os.path.join(source_dir, 'certs', 'SelfSigned.p12')
           work = os.path.join(dest_dir, 'work')
           os.makedirs(os.path.join(dest_dir, 'profiles'), exist_ok=True)
@@ -192,14 +227,27 @@ jobs:
           with open(key, 'wb') as f:
               f.write(run([OPENSSL, 'pkcs12', '-in', p12, '-passin', 'pass:', '-nocerts', '-nodes']))
 
+          def load(name):
+              src = os.path.join(source_dir, 'profiles', name)
+              return plistlib.loads(run([OPENSSL, 'smime', '-inform', 'der', '-verify', '-noverify', '-in', src]))
+
+          # Kaynak profillerin bundle id / team id'si ana uygulama profilinden okunur.
+          main_profile = load('Telegram.mobileprovision')
+          old_team_id = main_profile['TeamIdentifier'][0]
+          old_bundle_id = main_profile['Entitlements']['application-identifier'][len(old_team_id) + 1:]
+          replacements = [(old_bundle_id, new_bundle_id), (old_team_id, new_team_id)]
+          print('bundle id: {} -> {}, team id: {} -> {}'.format(old_bundle_id, new_bundle_id, old_team_id, new_team_id))
+
           now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
           count = 0
           for name in sorted(os.listdir(os.path.join(source_dir, 'profiles'))):
               if not name.endswith('.mobileprovision'):
                   continue
-              src = os.path.join(source_dir, 'profiles', name)
-              profile = plistlib.loads(run([OPENSSL, 'smime', '-inform', 'der', '-verify', '-noverify', '-in', src]))
+              profile = load(name)
               old = profile['ExpirationDate']
+              certificates = profile['DeveloperCertificates']
+              profile = retarget(profile, replacements)
+              profile['DeveloperCertificates'] = certificates
               profile['CreationDate'] = now - datetime.timedelta(days=1)
               profile['ExpirationDate'] = now + datetime.timedelta(days=360)
               profile.pop('DER-Encoded-Profile', None)
@@ -209,7 +257,8 @@ jobs:
               run([OPENSSL, 'smime', '-sign', '-binary', '-nodetach', '-outform', 'der',
                    '-signer', cert, '-inkey', key, '-in', plain,
                    '-out', os.path.join(dest_dir, 'profiles', name)])
-              print('{}: {} -> {}'.format(name, old.date(), profile['ExpirationDate'].date()))
+              print('{}: {} -> {}, {}'.format(name, old.date(), profile['ExpirationDate'].date(),
+                                              profile['Entitlements']['application-identifier']))
               count += 1
           for name in os.listdir(work):
               os.remove(os.path.join(work, name))
@@ -217,7 +266,7 @@ jobs:
           if count == 0:
               sys.exit('no provisioning profiles found in {}'.format(source_dir))
           PY
-          security cms -D -i "$FAKE_CODESIGNING_DIR/profiles/Telegram.mobileprovision" | grep -A1 ExpirationDate
+          security cms -D -i "$FAKE_CODESIGNING_DIR/profiles/Telegram.mobileprovision" | grep -A1 -E "ExpirationDate|application-identifier"
           echo "FAKE_CODESIGNING_DIR=$FAKE_CODESIGNING_DIR" >> "$GITHUB_ENV"
 
       - name: Build the app (Make.py / Bazel)
@@ -237,13 +286,123 @@ jobs:
             --outputBuildArtifactsPath="$ARTIFACTS_DIR" \
             2>&1 | tee "$RUNNER_TEMP/build.log"
 
+      - name: Verify IPA branding and bundle ids
+        if: success()
+        run: |
+          set -euo pipefail
+          VERIFY_DIR="$RUNNER_TEMP/ipa-verify"
+          rm -rf "$VERIFY_DIR" && mkdir -p "$VERIFY_DIR"
+          unzip -q "$ARTIFACTS_DIR/Swiftgram.ipa" -d "$VERIFY_DIR"
+          python3 - "$VERIFY_DIR" "$CI_CONFIGURATION_PATH" <<'PY'
+          import glob, json, os, plistlib, subprocess, sys
+
+          root, configuration_path = sys.argv[1], sys.argv[2]
+          with open(configuration_path) as f:
+              cfg = json.load(f)
+          app_name, bundle_id, team_id = cfg['app_name'], cfg['bundle_id'], cfg['team_id']
+
+          # Uygulama basliginda gecmemesi gereken adlar (Telegram kurali) ve eski marka.
+          FORBIDDEN = ['telegram', 'swiftgram', '\ud154\ub808\uadf8\ub7a8', '\u0442\u0435\u043b\u0435\u0433\u0440\u0430\u043c',
+                       '\u062a\u064a\u0644\u064a\u062c\u0631\u0627\u0645', '\u062a\u0644\u06af\u0631\u0627\u0645', '\u30c6\u30ec\u30b0\u30e9\u30e0']
+
+          rows, failed = [], []
+
+          def check(what, actual, ok):
+              rows.append((what, str(actual), 'OK' if ok else 'HATA'))
+              if not ok:
+                  failed.append(what)
+
+          def load_plist(path):
+              with open(path, 'rb') as f:
+                  data = f.read()
+              try:
+                  return plistlib.loads(data)
+              except Exception:
+                  converted = subprocess.run(['/usr/bin/plutil', '-convert', 'xml1', '-o', '-', path],
+                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
+                  return plistlib.loads(converted)
+
+          def entitlements(path):
+              result = subprocess.run(['/usr/bin/codesign', '-d', '--entitlements', '-', '--xml', path],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+              data = result.stdout
+              start = data.find(b'<?xml')
+              if result.returncode != 0 or start == -1:
+                  return None
+              return plistlib.loads(data[start:])
+
+          def clean_title(value):
+              lowered = value.lower()
+              return not any(word in lowered for word in FORBIDDEN)
+
+          apps = glob.glob(os.path.join(root, 'Payload', '*.app'))
+          check('Payload icinde tek .app', [os.path.basename(a) for a in apps], len(apps) == 1)
+          app = apps[0]
+          info = load_plist(os.path.join(app, 'Info.plist'))
+
+          check('.app adi', os.path.basename(app), os.path.basename(app) == app_name + '.app')
+          check('CFBundleExecutable', info.get('CFBundleExecutable'), info.get('CFBundleExecutable') == app_name)
+          check('CFBundleDisplayName', info.get('CFBundleDisplayName'), info.get('CFBundleDisplayName') == app_name)
+          check('CFBundleName', info.get('CFBundleName'), info.get('CFBundleName') == app_name)
+          check('CFBundleIdentifier', info.get('CFBundleIdentifier'), info.get('CFBundleIdentifier') == bundle_id)
+
+          bundles = [app] + sorted(glob.glob(os.path.join(app, 'PlugIns', '*.appex')))
+          frameworks = sorted(glob.glob(os.path.join(app, 'Frameworks', '*.framework')))
+
+          for bundle in bundles:
+              label = os.path.basename(bundle)
+              bundle_info = load_plist(os.path.join(bundle, 'Info.plist'))
+              identifier = bundle_info.get('CFBundleIdentifier', '')
+              if bundle != app:
+                  check(label + ' bundle id', identifier, identifier.startswith(bundle_id + '.'))
+              for key in ('CFBundleDisplayName', 'CFBundleName'):
+                  value = bundle_info.get(key)
+                  if value is not None and bundle != app:
+                      check('{} {}'.format(label, key), value, clean_title(value))
+              for strings_path in sorted(glob.glob(os.path.join(bundle, '*.lproj', 'InfoPlist.strings'))):
+                  localized = load_plist(strings_path)
+                  language = os.path.basename(os.path.dirname(strings_path))
+                  for key in ('CFBundleDisplayName', 'CFBundleName'):
+                      if key in localized:
+                          check('{} {} {}'.format(label, language, key), localized[key], clean_title(localized[key]))
+              signed = entitlements(bundle)
+              if signed is None:
+                  check(label + ' entitlements', 'okunamadi', False)
+                  continue
+              expected_app_id = '{}.{}'.format(team_id, identifier)
+              check(label + ' application-identifier', signed.get('application-identifier'),
+                    signed.get('application-identifier') == expected_app_id)
+              groups = signed.get('com.apple.security.application-groups')
+              if groups is not None or bundle == app:
+                  check(label + ' app group', groups, groups == ['group.' + bundle_id])
+
+          for framework in frameworks:
+              identifier = load_plist(os.path.join(framework, 'Info.plist')).get('CFBundleIdentifier', '')
+              check(os.path.basename(framework) + ' bundle id', identifier, identifier.startswith(bundle_id + '.'))
+
+          lines = ['### Marka ve bundle id dogrulamasi', '', '| Kontrol | Deger | Sonuc |', '|-|-|-|']
+          lines += ['| {} | `{}` | {} |'.format(*row) for row in rows]
+          text = '\n'.join(lines)
+          print(text)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write(text + '\n\n')
+          if failed:
+              sys.exit('Dogrulama basarisiz: {}'.format(', '.join(failed)))
+          PY
+          rm -rf "$VERIFY_DIR"
+
       - name: Summarize build output
         if: success()
         run: |
           set -euo pipefail
           ls -la "$ARTIFACTS_DIR"
-          IPA="$ARTIFACTS_DIR/Swiftgram.ipa"
-          test -s "$IPA"
+          # Make.py ciktiyi Bazel hedef adiyla (Swiftgram.ipa) yazar; artifact marka adiyla yuklenir.
+          test -s "$ARTIFACTS_DIR/Swiftgram.ipa"
+          IPA="$ARTIFACTS_DIR/${APP_NAME}.ipa"
+          mv "$ARTIFACTS_DIR/Swiftgram.ipa" "$IPA"
+          if [ -f "$ARTIFACTS_DIR/Swiftgram.DSYMs.zip" ]; then
+            mv "$ARTIFACTS_DIR/Swiftgram.DSYMs.zip" "$ARTIFACTS_DIR/${APP_NAME}.DSYMs.zip"
+          fi
           SIZE=$(du -h "$IPA" | cut -f1)
           SHA=$(shasum -a 256 "$IPA" | cut -d' ' -f1)
           unzip -l "$IPA" | tail -n 3
@@ -254,12 +413,15 @@ jobs:
             SUFFIX="-PIPELINE-TEST"
             API_NOTE="kaynaktaki ornek api_id (yalnizca hat dogrulamasi, dagitilmamali)"
           fi
-          echo "ARTIFACT_NAME=AyuGram-${APP_VERSION}-${BUILD_NUMBER}-${CONFIGURATION}${SUFFIX}" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=${APP_NAME}-${APP_VERSION}-${BUILD_NUMBER}-${CONFIGURATION}${SUFFIX}" >> "$GITHUB_ENV"
           {
-            echo "### AyuGram IPA"
+            echo "### ${APP_NAME} IPA"
             echo ""
             echo "| | |"
             echo "|-|-|"
+            echo "| Uygulama adi | ${APP_NAME} |"
+            echo "| Bundle id | ${APP_BUNDLE_ID} |"
+            echo "| Team id | ${APP_TEAM_ID} |"
             echo "| Surum | ${APP_VERSION} (${BUILD_NUMBER}) |"
             echo "| Configuration | ${CONFIGURATION} |"
             echo "| Xcode | ${XCODE_VERSION} |"
@@ -317,7 +479,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT_NAME }}
-          path: ${{ env.ARTIFACTS_DIR }}/Swiftgram.ipa
+          path: ${{ env.ARTIFACTS_DIR }}/${{ env.APP_NAME }}.ipa
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
@@ -327,7 +489,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT_NAME }}-dSYMs
-          path: ${{ env.ARTIFACTS_DIR }}/Swiftgram.DSYMs.zip
+          path: ${{ env.ARTIFACTS_DIR }}/${{ env.APP_NAME }}.DSYMs.zip
           if-no-files-found: warn
           compression-level: 0
           retention-days: 14
