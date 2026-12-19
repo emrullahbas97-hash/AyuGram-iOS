@@ -4,7 +4,8 @@ name: AyuGram CI
 # Swiftgram'in hazir Make.py + Bazel akisini GitHub Actions macOS runner'da calistirir
 # ve .ipa'yi build artifact olarak yukler. Mevcut build.yml'e dokunmaz (additive).
 #
-# Imzalama: build-system/fake-codesigning (self-signed). Bu IPA cihaza KURULMAZ ve
+# Imzalama: build-system/fake-codesigning (self-signed; profiller CI'da yeni tarihle
+# yeniden imzalanir). Bu IPA cihaza KURULMAZ ve
 # App Store'a GITMEZ; gercek imzalama/yukleme ayri bir fazda yapilir.
 
 on:
@@ -160,6 +161,65 @@ jobs:
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
           echo "Version $APP_VERSION ($BUILD_NUMBER), configuration $CONFIGURATION"
 
+      - name: Refresh fake codesigning profiles
+        run: |
+          set -euo pipefail
+          # build-system/fake-codesigning icindeki dogrulama profillerinin suresi dolmus
+          # (rules_apple suresi gecmis profili reddediyor). Repodaki dosyalara dokunmadan,
+          # ayni profilleri ayni self-signed sertifikayla yeni tarihle yeniden imzala.
+          FAKE_CODESIGNING_DIR="$RUNNER_TEMP/fake-codesigning"
+          mkdir -p "$FAKE_CODESIGNING_DIR"
+          cp -R build-system/fake-codesigning/certs "$FAKE_CODESIGNING_DIR/certs"
+          python3 - build-system/fake-codesigning "$FAKE_CODESIGNING_DIR" <<'PY'
+          import datetime, os, plistlib, subprocess, sys
+
+          OPENSSL = '/usr/bin/openssl'
+
+          def run(args):
+              result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+              if result.returncode != 0:
+                  sys.exit('{} failed: {}'.format(' '.join(args[:3]), result.stderr.decode('utf-8', 'replace')))
+              return result.stdout
+
+          source_dir, dest_dir = sys.argv[1], sys.argv[2]
+          p12 = os.path.join(source_dir, 'certs', 'SelfSigned.p12')
+          work = os.path.join(dest_dir, 'work')
+          os.makedirs(os.path.join(dest_dir, 'profiles'), exist_ok=True)
+          os.makedirs(work, exist_ok=True)
+          cert, key = os.path.join(work, 'cert.pem'), os.path.join(work, 'key.pem')
+          with open(cert, 'wb') as f:
+              f.write(run([OPENSSL, 'pkcs12', '-in', p12, '-passin', 'pass:', '-nokeys', '-clcerts']))
+          with open(key, 'wb') as f:
+              f.write(run([OPENSSL, 'pkcs12', '-in', p12, '-passin', 'pass:', '-nocerts', '-nodes']))
+
+          now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
+          count = 0
+          for name in sorted(os.listdir(os.path.join(source_dir, 'profiles'))):
+              if not name.endswith('.mobileprovision'):
+                  continue
+              src = os.path.join(source_dir, 'profiles', name)
+              profile = plistlib.loads(run([OPENSSL, 'smime', '-inform', 'der', '-verify', '-noverify', '-in', src]))
+              old = profile['ExpirationDate']
+              profile['CreationDate'] = now - datetime.timedelta(days=1)
+              profile['ExpirationDate'] = now + datetime.timedelta(days=360)
+              profile.pop('DER-Encoded-Profile', None)
+              plain = os.path.join(work, name + '.plist')
+              with open(plain, 'wb') as f:
+                  plistlib.dump(profile, f)
+              run([OPENSSL, 'smime', '-sign', '-binary', '-nodetach', '-outform', 'der',
+                   '-signer', cert, '-inkey', key, '-in', plain,
+                   '-out', os.path.join(dest_dir, 'profiles', name)])
+              print('{}: {} -> {}'.format(name, old.date(), profile['ExpirationDate'].date()))
+              count += 1
+          for name in os.listdir(work):
+              os.remove(os.path.join(work, name))
+          os.rmdir(work)
+          if count == 0:
+              sys.exit('no provisioning profiles found in {}'.format(source_dir))
+          PY
+          security cms -D -i "$FAKE_CODESIGNING_DIR/profiles/Telegram.mobileprovision" | grep -A1 ExpirationDate
+          echo "FAKE_CODESIGNING_DIR=$FAKE_CODESIGNING_DIR" >> "$GITHUB_ENV"
+
       - name: Build the app (Make.py / Bazel)
         id: build
         timeout-minutes: 300
@@ -171,7 +231,7 @@ jobs:
             --cacheDir="$BAZEL_DISK_CACHE" \
             build \
             --configurationPath="$CI_CONFIGURATION_PATH" \
-            --codesigningInformationPath=build-system/fake-codesigning \
+            --codesigningInformationPath="$FAKE_CODESIGNING_DIR" \
             --configuration="$CONFIGURATION" \
             --buildNumber="$BUILD_NUMBER" \
             --outputBuildArtifactsPath="$ARTIFACTS_DIR" \
