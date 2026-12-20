@@ -292,3 +292,6 @@
 "Settings.NY.Style.lightning" = "Lightning";
 "Settings.NY.Notice" = "Available for a limited time only!";
 "Settings.HideAccountInNotifications" = "Hide Account in Notifications";
+"Settings.GhostMode.Header" = "GHOST MODE";
+"Settings.GhostMode" = "Ghost Mode";
+"Settings.GhostMode.Notice" = "While on, the app does not send read receipts, typing status, online status or story views. Chats you open stay unread on the server and may show as unread again after a sync.";

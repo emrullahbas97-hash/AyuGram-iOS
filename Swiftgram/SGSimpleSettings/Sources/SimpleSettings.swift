@@ -184,6 +184,7 @@ public class SGSimpleSettings {
         case videoControlsInFooter
         case combinedMediaViewer
         case hideAccountInNotifications
+        case ghostMode // MARK: AyuGram
     }
     
     public enum DownloadSpeedBoostValues: String, CaseIterable {
@@ -349,6 +350,7 @@ public class SGSimpleSettings {
         Keys.status.rawValue: 1,
         Keys.showRepostToStoryV2.rawValue: true,
         Keys.hideAccountInNotifications.rawValue: false,
+        Keys.ghostMode.rawValue: false, // MARK: AyuGram
     ]
     
     @UserDefault(key: Keys.hidePhoneInSettings.rawValue)
@@ -642,6 +644,12 @@ public class SGSimpleSettings {
 
     @UserDefault(key: Keys.hideAccountInNotifications.rawValue, userDefaults: UserDefaults(suiteName: APP_GROUP_IDENTIFIER) ?? .standard)
     public var hideAccountInNotifications: Bool
+
+    // MARK: AyuGram
+    // Ghost Mode: do not report reading, typing or being online. Off by default.
+    // Stored in the app group so that the app and its extensions agree.
+    @UserDefault(key: Keys.ghostMode.rawValue, userDefaults: UserDefaults(suiteName: APP_GROUP_IDENTIFIER) ?? .standard)
+    public var ghostMode: Bool
 }
 
 extension SGSimpleSettings {
