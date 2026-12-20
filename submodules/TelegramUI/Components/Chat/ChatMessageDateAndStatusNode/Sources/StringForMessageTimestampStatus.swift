@@ -1,3 +1,4 @@
+import SGStrings // MARK: AyuGram
 import Foundation
 import TelegramCore
 import TelegramPresentationData
@@ -238,6 +239,12 @@ public func stringForMessageTimestampStatus(
         dateText = strings.Message_ImportedDateFormat(dateStringForDay(strings: strings, dateTimeFormat: dateTimeFormat, timestamp: forwardInfo.date), stringForMessageTimestamp(timestamp: forwardInfo.date, dateTimeFormat: dateTimeFormat), dateText).string
     }
     
+    // MARK: AyuGram - Save Deleted Messages: label a kept message, the way an edited one is labeled.
+    if message.attributes.contains(where: { $0 is AyuGramDeletedMessageAttribute }) {
+        dateText = "\(i18n("Message.DeletedLabel", strings.baseLanguageCode)) \(dateText)"
+    }
+    //
+
     var authorTitle = messageTimestampStatusAuthorTitle(context: context, message: message, strings: strings, nameDisplayOrder: nameDisplayOrder)
     if (Namespaces.Message.allEphemeral.contains(message.id.namespace) || Namespaces.Message.allWelcomeMessages.contains(message.id.namespace)), let channel = message.peers[message.id.peerId] as? TelegramChannel, case .broadcast = channel.info {
         authorTitle = nil

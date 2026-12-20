@@ -2907,6 +2907,12 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                                 optionsMap[id]!.insert(.deleteGlobally)
                             }
                         }
+                        // MARK: AyuGram - Save Deleted Messages: a kept message exists only on this device,
+                        // so it can always be removed from it.
+                        if message.attributes.contains(where: { $0 is AyuGramDeletedMessageAttribute }) {
+                            optionsMap[id]!.insert(.deleteLocally)
+                        }
+                        //
                     } else if let group = peer as? TelegramGroup {
                         if message.id.peerId.namespace != Namespaces.Peer.SecretChat && !message.containsSecretMedia {
                             if !isAction && !message.isCopyProtected() && !isShareProtected {
