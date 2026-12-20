@@ -1,3 +1,4 @@
+import SGSimpleSettings // MARK: AyuGram
 import Foundation
 internal import TelegramApi
 import Postbox
@@ -53,7 +54,14 @@ private final class AccountPresenceManagerImpl {
             }, queue: self.queue)
             self.onlineTimer = timer
             timer.start()
-            request = self.network.request(Api.functions.account.updateStatus(offline: .boolFalse))
+            // MARK: AyuGram - Ghost Mode: keep reporting offline while the app is in use.
+            // The timer above re-evaluates this every 30 seconds, so the toggle takes effect without a restart.
+            if SGSimpleSettings.shared.ghostMode {
+                request = self.network.request(Api.functions.account.updateStatus(offline: .boolTrue))
+            } else {
+                request = self.network.request(Api.functions.account.updateStatus(offline: .boolFalse))
+            }
+            //
         } else {
             self.onlineTimer?.invalidate()
             self.onlineTimer = nil
