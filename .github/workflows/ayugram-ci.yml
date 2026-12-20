@@ -376,6 +376,21 @@ jobs:
               if groups is not None or bundle == app:
                   check(label + ' app group', groups, groups == ['group.' + bundle_id])
 
+          # Yerellestirilmis Info.plist metinleri ve Siri sozlugu uretilmis kopyalardan paketlenir:
+          # her dil yerinde mi, eski ad kalmis mi?
+          for file_name in ('InfoPlist.strings', 'AppIntentVocabulary.plist'):
+              sources = glob.glob(os.path.join('Telegram', 'Telegram-iOS', '*.lproj', file_name))
+              bundled = sorted(glob.glob(os.path.join(app, '*.lproj', file_name)))
+              check('{} dil sayisi (kaynakta {})'.format(file_name, len(sources)), len(bundled),
+                    len(sources) > 0 and len(bundled) == len(sources))
+              stale = [os.path.basename(os.path.dirname(path)) for path in bundled
+                       if 'swiftgram' in json.dumps(load_plist(path), ensure_ascii=False, default=str).lower()]
+              check('{} icinde eski ad'.format(file_name), stale if stale else 'yok', not stale)
+          english_path = os.path.join(app, 'en.lproj', 'InfoPlist.strings')
+          english = load_plist(english_path) if os.path.exists(english_path) else {}
+          contacts = english.get('NSContactsUsageDescription', '')
+          check('en.lproj izin metni', contacts[:48], contacts.startswith(app_name + ' '))
+
           for framework in frameworks:
               identifier = load_plist(os.path.join(framework, 'Info.plist')).get('CFBundleIdentifier', '')
               check(os.path.basename(framework) + ' bundle id', identifier, identifier.startswith(bundle_id + '.'))
