@@ -1,3 +1,4 @@
+import SGSimpleSettings // MARK: AyuGram
 import Foundation
 import Postbox
 internal import TelegramApi
@@ -267,6 +268,11 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
         if maxIncomingReadIndex.timestamp <= 0 {
             return .single(readState)
         }
+        // MARK: AyuGram - Ghost Mode: nothing is reported, the operation is confirmed as usual.
+        if SGSimpleSettings.shared.ghostMode {
+            return .single(readState)
+        }
+        //
         return inputSecretChat(postbox: postbox, peerId: peerId)
         |> mapToSignal { inputPeer -> Signal<PeerReadState, PeerReadStateValidationError> in
             // A rejected push must not be retried: the operation is only cleared once it
@@ -297,6 +303,11 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
                     |> mapToSignal { _ -> Signal<Void, NoError> in
                         return .complete()
                     }
+                    // MARK: AyuGram - Ghost Mode: skip channels.readHistory, keep the unread mark below.
+                    if SGSimpleSettings.shared.ghostMode {
+                        pushSignal = .complete()
+                    }
+                    //
                     if markedUnread {
                         pushSignal = pushSignal
                         |> then(network.request(Api.functions.messages.markDialogUnread(flags: 1 << 0, parentPeer: nil, peer: .inputDialogPeer(.init(peer: inputPeer))))
@@ -336,6 +347,11 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
                         return .complete()
                     }
 
+                    // MARK: AyuGram - Ghost Mode: skip messages.readHistory, keep the unread mark below.
+                    if SGSimpleSettings.shared.ghostMode {
+                        pushSignal = .complete()
+                    }
+                    //
                     if markedUnread {
                         pushSignal = pushSignal
                         |> then(network.request(Api.functions.messages.markDialogUnread(flags: 1 << 0, parentPeer: nil, peer: .inputDialogPeer(.init(peer: inputPeer))))
