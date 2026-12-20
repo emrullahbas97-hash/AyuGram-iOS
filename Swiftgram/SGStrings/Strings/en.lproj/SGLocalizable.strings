@@ -295,3 +295,7 @@
 "Settings.GhostMode.Header" = "GHOST MODE";
 "Settings.GhostMode" = "Ghost Mode";
 "Settings.GhostMode.Notice" = "While on, the app does not send read receipts, typing status, online status or story views. Chats you open stay unread on the server and may show as unread again after a sync.";
+"Settings.SaveDeletedMessages.Header" = "DELETED MESSAGES";
+"Settings.SaveDeletedMessages" = "Save Deleted Messages";
+"Settings.SaveDeletedMessages.Notice" = "While on, messages that other people delete stay in your chats on this device and are labeled as deleted. Messages you delete yourself, messages with an auto-delete timer and view-once media are not kept. Kept messages exist only on this device.";
+"Message.DeletedLabel" = "deleted";

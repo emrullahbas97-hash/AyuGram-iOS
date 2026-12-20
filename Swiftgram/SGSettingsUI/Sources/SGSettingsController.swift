@@ -29,6 +29,7 @@ private enum SGControllerSection: Int32, SGItemListSection {
     case trending
     case content
     case ghostMode // MARK: AyuGram
+    case saveDeletedMessages // MARK: AyuGram
     case tabs
     case folders
     case chatList
@@ -110,6 +111,7 @@ private enum SGBoolSetting: String {
     case combinedMediaViewer
     case hideAccountInNotifications
     case ghostMode // MARK: AyuGram
+    case saveDeletedMessages // MARK: AyuGram
 }
 
 private enum SGOneFromManySetting: String {
@@ -176,6 +178,12 @@ private func SGControllerEntries(presentationData: PresentationData, callListSet
     entries.append(.header(id: id.count, section: .ghostMode, text: i18n("Settings.GhostMode.Header", lang), badge: nil))
     entries.append(.toggle(id: id.count, section: .ghostMode, settingName: .ghostMode, value: SGSimpleSettings.shared.ghostMode, text: i18n("Settings.GhostMode", lang), enabled: true))
     entries.append(.notice(id: id.count, section: .ghostMode, text: i18n("Settings.GhostMode.Notice", lang)))
+    //
+
+    // MARK: AyuGram
+    entries.append(.header(id: id.count, section: .saveDeletedMessages, text: i18n("Settings.SaveDeletedMessages.Header", lang), badge: nil))
+    entries.append(.toggle(id: id.count, section: .saveDeletedMessages, settingName: .saveDeletedMessages, value: SGSimpleSettings.shared.saveDeletedMessages, text: i18n("Settings.SaveDeletedMessages", lang), enabled: true))
+    entries.append(.notice(id: id.count, section: .saveDeletedMessages, text: i18n("Settings.SaveDeletedMessages.Notice", lang)))
     //
 
     entries.append(.header(id: id.count, section: .tabs, text: i18n("Settings.Tabs.Header", lang), badge: nil))
@@ -545,6 +553,9 @@ public func sgSettingsController(context: AccountContext/*, focusOnItemTag: Int?
             SGSimpleSettings.shared.synchronizeShared()
         case .ghostMode: // MARK: AyuGram
             SGSimpleSettings.shared.ghostMode = value
+            SGSimpleSettings.shared.synchronizeShared()
+        case .saveDeletedMessages: // MARK: AyuGram
+            SGSimpleSettings.shared.saveDeletedMessages = value
             SGSimpleSettings.shared.synchronizeShared()
         }
     }, updateSliderValue: { setting, value in

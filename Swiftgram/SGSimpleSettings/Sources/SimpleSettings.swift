@@ -185,6 +185,7 @@ public class SGSimpleSettings {
         case combinedMediaViewer
         case hideAccountInNotifications
         case ghostMode // MARK: AyuGram
+        case saveDeletedMessages // MARK: AyuGram
     }
     
     public enum DownloadSpeedBoostValues: String, CaseIterable {
@@ -351,6 +352,7 @@ public class SGSimpleSettings {
         Keys.showRepostToStoryV2.rawValue: true,
         Keys.hideAccountInNotifications.rawValue: false,
         Keys.ghostMode.rawValue: false, // MARK: AyuGram
+        Keys.saveDeletedMessages.rawValue: false, // MARK: AyuGram
     ]
     
     @UserDefault(key: Keys.hidePhoneInSettings.rawValue)
@@ -650,6 +652,12 @@ public class SGSimpleSettings {
     // Stored in the app group so that the app and its extensions agree.
     @UserDefault(key: Keys.ghostMode.rawValue, userDefaults: UserDefaults(suiteName: APP_GROUP_IDENTIFIER) ?? .standard)
     public var ghostMode: Bool
+
+    // MARK: AyuGram
+    // Save Deleted Messages: keep messages that someone else deleted, marked as deleted. Off by default.
+    // Stored in the app group so that the app and its extensions agree.
+    @UserDefault(key: Keys.saveDeletedMessages.rawValue, userDefaults: UserDefaults(suiteName: APP_GROUP_IDENTIFIER) ?? .standard)
+    public var saveDeletedMessages: Bool
 }
 
 extension SGSimpleSettings {
