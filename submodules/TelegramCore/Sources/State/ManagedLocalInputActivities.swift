@@ -1,3 +1,4 @@
+import SGSimpleSettings // MARK: AyuGram
 import Foundation
 import Postbox
 import SwiftSignalKit
@@ -142,6 +143,23 @@ private func actionFromActivity(_ activity: PeerInputActivity?) -> Api.SendMessa
 }
 
 private func requestActivity(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, threadId: Int64?, activity: PeerInputActivity?) -> Signal<Void, NoError> {
+    // MARK: AyuGram - Ghost Mode: no typing / recording / uploading status.
+    // Speaking in a group call is part of the call itself and is still reported.
+    if SGSimpleSettings.shared.ghostMode {
+        var isGroupCallActivity = false
+        if let activity = activity {
+            switch activity {
+            case .speakingInGroupCall:
+                isGroupCallActivity = true
+            default:
+                break
+            }
+        }
+        if !isGroupCallActivity {
+            return .complete()
+        }
+    }
+    //
     return postbox.transaction { transaction -> Signal<Void, NoError> in
         if let peer = transaction.getPeer(peerId) {
             if peerId == accountPeerId {
