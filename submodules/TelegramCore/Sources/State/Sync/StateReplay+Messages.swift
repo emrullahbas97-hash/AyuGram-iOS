@@ -274,8 +274,12 @@ extension ReplayContext {
     }
     
     func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
+        // MARK: AyuGram - Save Deleted Messages: the kept messages are marked and left out of the deletion.
+        // The deletion events below still carry every id.
+        let idsToDelete = ayuGramGlobalMessageIdsToDelete(transaction: transaction, accountPeerId: accountPeerId, globalIds: ids)
+        //
         var resourceIds: [MediaResourceId] = []
-        transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
+        transaction.deleteMessagesWithGlobalIds(idsToDelete, forEachMedia: { media in
             addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
         })
         if !resourceIds.isEmpty {
@@ -285,7 +289,11 @@ extension ReplayContext {
     }
     
     func applyDeleteMessages(_ ids: [MessageId]) {
-        _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: ids, manualAddMessageThreadStatsDifference: { id, add, remove in
+        // MARK: AyuGram - Save Deleted Messages: the kept messages are marked and left out of the deletion.
+        // The deletion events below still carry every id.
+        let idsToDelete = ayuGramMessageIdsToDelete(transaction: transaction, accountPeerId: accountPeerId, ids: ids)
+        //
+        _internal_deleteMessages(transaction: transaction, mediaBox: mediaBox, ids: idsToDelete, manualAddMessageThreadStatsDifference: { id, add, remove in
             self.addMessageThreadStatsDifference(threadKey: id, remove: remove, addedMessagePeer: nil, addedMessageId: nil, isOutgoing: false)
         })
         deletedMessageIds.append(contentsOf: ids.map { .messageId($0) })

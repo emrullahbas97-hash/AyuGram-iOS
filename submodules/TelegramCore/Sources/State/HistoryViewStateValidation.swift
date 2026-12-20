@@ -43,6 +43,11 @@ private enum HistoryState {
     }
     
     func isMessageValid(_ message: Message) -> Bool {
+        // MARK: AyuGram - Save Deleted Messages: a kept message is not on the server, so there is nothing to validate.
+        if ayuGramIsKeptDeletedMessage(message) {
+            return true
+        }
+        //
         switch self {
         case let .channel(_, state):
             if let invalidatedPts = state.invalidatedPts {
@@ -992,6 +997,11 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
                                         return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: updatedTags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
                                     })
                                 } else {
+                                    // MARK: AyuGram - Save Deleted Messages
+                                    if ayuGramMessageIdsToDelete(transaction: transaction, accountPeerId: accountPeerId, ids: [id]).isEmpty {
+                                        continue
+                                    }
+                                    //
                                     _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
                                     Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
                                 }
@@ -1175,6 +1185,11 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
                 
                     for id in removedMessageIds {
                         if !validMessageIds.contains(id) {
+                            // MARK: AyuGram - Save Deleted Messages
+                            if ayuGramMessageIdsToDelete(transaction: transaction, accountPeerId: accountPeerId, ids: [id]).isEmpty {
+                                continue
+                            }
+                            //
                             _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
                             Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
                         }

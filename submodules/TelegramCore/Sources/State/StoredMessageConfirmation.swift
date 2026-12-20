@@ -210,7 +210,14 @@ func confirmStoredMessages(accountPeerId: PeerId, postbox: Postbox, source: Fetc
 ///
 /// Returns the ids it deleted: the private-chat and basic-group ones, then the channel ones, each in the order given.
 @discardableResult
-func deleteStoredMessagesAsReceivedDeletion(transaction: Transaction, mediaBox: MediaBox, ids: [MessageId]) -> [MessageId] {
+func deleteStoredMessagesAsReceivedDeletion(transaction: Transaction, accountPeerId: PeerId? = nil, mediaBox: MediaBox, ids: [MessageId]) -> [MessageId] {
+    // MARK: AyuGram - Save Deleted Messages: the kept messages are marked and left out of the deletion,
+    // as they are when the deletion arrives as an update (StateReplay+Messages.swift).
+    var ids = ids
+    if let accountPeerId = accountPeerId {
+        ids = ayuGramMessageIdsToDelete(transaction: transaction, accountPeerId: accountPeerId, ids: ids)
+    }
+    //
     var regularIds: [MessageId] = []
     var channelIds: [MessageId] = []
     for id in ids {
@@ -268,7 +275,7 @@ func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: Pee
         }
     }
 
-    let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, mediaBox: mediaBox, ids: missingIds)
+    let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, accountPeerId: accountPeerId, mediaBox: mediaBox, ids: missingIds) // MARK: AyuGram - accountPeerId
     if !refreshed.isEmpty {
         updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: confirmation.peers)
         let _ = transaction.addMessages(refreshed, location: .Random)
