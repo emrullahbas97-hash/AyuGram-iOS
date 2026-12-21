@@ -28,7 +28,9 @@ concurrency:
 jobs:
   signing:
     name: Signing (${{ inputs.mode }})
-    runs-on: xcode-27
+    # App ID / cert / profil uretimi saf HTTP + openssl; macOS/Xcode gerekmez.
+    # Linux hosted runner her zaman hazir (macOS pool kuyrukta birakip iptal ediyordu).
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
