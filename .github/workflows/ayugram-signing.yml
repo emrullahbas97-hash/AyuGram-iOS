@@ -1,0 +1,135 @@
+name: AyuGram Signing
+
+# Faz 3 - gercek imza + TestFlight hazirligi.
+# Bu ilk surum SALT-OKUNUR bir dogrulama probe'u:
+#  - ASC API anahtarini (p8/key id/issuer) dogrular,
+#  - "AyuGram" app adi ASC'de bos mu bakar,
+#  - hesaptaki mevcut bundle id / sertifikalari listeler.
+# Hicbir kaynak olusturmaz/degistirmez. Sonraki surumlerde App ID + cert + profil
+# uretimi ve TestFlight yukleme eklenecek.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Calisma kipi"
+        type: choice
+        default: probe
+        options:
+          - probe
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ayugram-signing-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  signing:
+    name: Signing (${{ inputs.mode }})
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APP_NAME: AyuGram
+      BUNDLE_ID: com.ayugram.app
+
+    steps:
+      - name: Tooling versions
+        run: |
+          set -uo pipefail
+          echo "runner: $(sw_vers -productVersion 2>/dev/null) $(uname -m)"
+          python3 --version || true
+          ruby --version 2>/dev/null || echo "ruby yok"
+          fastlane --version 2>/dev/null | tail -n 1 || echo "fastlane yok"
+          xcrun --find altool >/dev/null 2>&1 && echo "altool: var" || echo "altool: yok"
+          xcrun notarytool --version >/dev/null 2>&1 && echo "notarytool: var" || echo "notarytool: yok"
+
+      - name: Ensure PyJWT
+        run: |
+          set -euo pipefail
+          python3 -c 'import jwt, cryptography' 2>/dev/null && { echo "pyjwt zaten var"; exit 0; }
+          python3 -m pip install --user --quiet "pyjwt[crypto]" || \
+            python3 -m pip install --user --quiet pyjwt cryptography
+          python3 -c 'import jwt, cryptography; print("pyjwt kuruldu")'
+
+      - name: ASC API probe (read-only)
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_P8" > "$KEY_FILE"
+          python3 - "$KEY_FILE" <<'PY'
+          import os, sys, time, json, urllib.request, urllib.error
+          import jwt  # PyJWT
+
+          key_path = sys.argv[1]
+          key_id = os.environ['APPLE_API_KEY_ID']
+          issuer = os.environ['APPLE_API_ISSUER_ID']
+          team_id = os.environ.get('TEAM_ID', '')
+          want_name = os.environ['APP_NAME']
+          want_bundle = os.environ['BUNDLE_ID']
+          with open(key_path) as f:
+              private_key = f.read()
+
+          token = jwt.encode(
+              {'iss': issuer, 'iat': int(time.time()), 'exp': int(time.time()) + 600,
+               'aud': 'appstoreconnect-v1'},
+              private_key, algorithm='ES256', headers={'kid': key_id, 'typ': 'JWT'})
+
+          BASE = 'https://api.appstoreconnect.apple.com'
+
+          def get(path):
+              req = urllib.request.Request(BASE + path, headers={'Authorization': 'Bearer ' + token})
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      return r.status, json.loads(r.read().decode())
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read().decode() or '{}')
+
+          lines = []
+          def out(s):
+              print(s); lines.append(s)
+
+          status, body = get('/v1/apps?limit=200')
+          if status != 200:
+              out('AUTH FAIL (/v1/apps HTTP %d): %s' % (status, json.dumps(body)[:400]))
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+                  f.write('### Signing probe\n\nAUTH FAIL HTTP %d\n' % status)
+              sys.exit(1)
+
+          apps = body.get('data', [])
+          out('AUTH OK. ASC hesabinda %d app var.' % len(apps))
+          name_hit = [a for a in apps if (a.get('attributes', {}).get('name') or '') .strip().lower() == want_name.lower()]
+          bundle_hit = [a for a in apps if (a.get('attributes', {}).get('bundleId') or '') == want_bundle]
+          out('App adi "%s" ASC\'de %s' % (want_name, 'ZATEN VAR (%d)' % len(name_hit) if name_hit else 'bos/uygun'))
+          out('ASC app bundleId "%s": %s' % (want_bundle, 'var' if bundle_hit else 'yok'))
+          sample = ', '.join(sorted((a.get('attributes', {}).get('name') or '?') for a in apps)[:20])
+          out('Mevcut app adlari (ilk 20): %s' % (sample if apps else '(yok)'))
+
+          status, body = get('/v1/bundleIds?limit=200')
+          bids = body.get('data', []) if status == 200 else []
+          out('Developer portal bundleId sayisi: %d (HTTP %d)' % (len(bids), status))
+          mine = sorted(b.get('attributes', {}).get('identifier', '') for b in bids
+                        if (b.get('attributes', {}).get('identifier', '') or '').startswith(want_bundle))
+          out('com.ayugram.app* bundle idler: %s' % (', '.join(mine) if mine else '(yok)'))
+
+          status, body = get('/v1/certificates?limit=200')
+          certs = body.get('data', []) if status == 200 else []
+          by_type = {}
+          for c in certs:
+              t = c.get('attributes', {}).get('certificateType', '?')
+              by_type[t] = by_type.get(t, 0) + 1
+          out('Sertifikalar (HTTP %d): %s' % (status, json.dumps(by_type) if by_type else '(yok)'))
+
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('### Signing probe (read-only)\n\n')
+              for l in lines:
+                  f.write('- ' + l + '\n')
+          PY
+          rm -f "$KEY_FILE"
