@@ -141,6 +141,7 @@ private var declaredEncodables: Void = {
     declareEncodable(SourceAuthorInfoMessageAttribute.self, f: { SourceAuthorInfoMessageAttribute(decoder: $0) })
     declareEncodable(EditedMessageAttribute.self, f: { EditedMessageAttribute(decoder: $0) })
     declareEncodable(AyuGramDeletedMessageAttribute.self, f: { AyuGramDeletedMessageAttribute(decoder: $0) }) // MARK: AyuGram
+    declareEncodable(AyuGramEditHistoryMessageAttribute.self, f: { AyuGramEditHistoryMessageAttribute(decoder: $0) }) // MARK: AyuGram
     declareEncodable(ReplyMarkupMessageAttribute.self, f: { ReplyMarkupMessageAttribute(decoder: $0) })
     declareEncodable(OutgoingChatContextResultMessageAttribute.self, f: { OutgoingChatContextResultMessageAttribute(decoder: $0) })
     declareEncodable(HttpReferenceMediaResource.self, f: { HttpReferenceMediaResource(decoder: $0) })
