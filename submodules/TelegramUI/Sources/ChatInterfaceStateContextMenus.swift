@@ -1,4 +1,5 @@
 import SGSimpleSettings // MARK: Swiftgram
+import SGStrings // MARK: AyuGram
 import PeerInfoUI
 import Foundation
 import UIKit
@@ -1256,6 +1257,39 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             })))
         }
         
+        // MARK: AyuGram - Edit History
+        if let editHistory = message.ayuGramEditHistoryAttribute, !editHistory.versions.isEmpty {
+            let ayuLang = chatPresentationInterfaceState.strings.baseLanguageCode
+            actions.append(.action(ContextMenuActionItem(text: i18n("Message.EditHistory", ayuLang), icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.actionSheet.primaryTextColor)
+            }, action: { c, _ in
+                c?.dismiss(completion: {
+                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                    let dateFormatter = DateFormatter()
+                    dateFormatter.locale = Locale(identifier: ayuLang)
+                    dateFormatter.dateStyle = .short
+                    dateFormatter.timeStyle = .short
+                    let actionSheet = ActionSheetController(presentationData: presentationData)
+                    var items: [ActionSheetItem] = []
+                    items.append(ActionSheetTextItem(title: i18n("Message.EditHistory.Title", ayuLang)))
+                    for version in editHistory.versions {
+                        let versionText = version.text.isEmpty ? i18n("Message.EditHistory.Empty", ayuLang) : version.text
+                        let dateText = dateFormatter.string(from: Date(timeIntervalSince1970: Double(version.date)))
+                        items.append(ActionSheetTextItem(title: "\(dateText)\n\(versionText)"))
+                    }
+                    actionSheet.setItemGroups([
+                        ActionSheetItemGroup(items: items),
+                        ActionSheetItemGroup(items: [
+                            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
+                                actionSheet?.dismissAnimated()
+                            })
+                        ])
+                    ])
+                    controllerInteraction.presentController(actionSheet, nil)
+                })
+            })))
+        }
+        //
         if data.messageActions.options.contains(.sendScheduledNow) {
             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.ScheduledMessages_SendNow, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Resend"), color: theme.actionSheet.primaryTextColor)
