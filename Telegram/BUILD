@@ -554,7 +554,7 @@ official_carplay_fragment = """
 <key>com.apple.developer.carplay-messaging</key>
 <true/>
 """
-carplay_fragment = official_carplay_fragment # MARK: Swiftgram if telegram_bundle_id in official_bundle_ids else ""
+carplay_fragment = "" # MARK: AyuGram CarPlay messaging entitlement needs Apple approval; disabled for v1
 
 icloud_fragment = "" if not telegram_enable_icloud else """
 <key>com.apple.developer.icloud-services</key>
@@ -617,7 +617,7 @@ official_communication_notifications_fragment = """
 <key>com.apple.developer.usernotifications.communication</key>
 <true/>
 """
-communication_notifications_fragment = official_communication_notifications_fragment # MARK: Swiftgram if telegram_bundle_id in official_bundle_ids else ""
+communication_notifications_fragment = "" # MARK: AyuGram usernotifications.communication not settable via ASC API key; disabled for v1
 
 official_notification_filtering_fragment = """
 <key>com.apple.developer.usernotifications.filtering</key>
