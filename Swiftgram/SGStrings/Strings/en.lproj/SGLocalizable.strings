@@ -299,3 +299,9 @@
 "Settings.SaveDeletedMessages" = "Save Deleted Messages";
 "Settings.SaveDeletedMessages.Notice" = "While on, messages that other people delete stay in your chats on this device and are labeled as deleted. Messages you delete yourself, messages with an auto-delete timer and view-once media are not kept. Kept messages exist only on this device.";
 "Message.DeletedLabel" = "deleted";
+"Settings.SaveEditHistory.Header" = "EDIT HISTORY";
+"Settings.SaveEditHistory" = "Save Edit History";
+"Settings.SaveEditHistory.Notice" = "While on, when other people edit their messages the previous versions are kept on this device. Long press an edited message and choose Edit History to see them. Your own edits are not kept. The history exists only on this device.";
+"Message.EditHistory" = "Edit History";
+"Message.EditHistory.Title" = "Previous versions";
+"Message.EditHistory.Empty" = "(no text)";
