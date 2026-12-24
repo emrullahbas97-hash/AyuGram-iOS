@@ -147,9 +147,138 @@ def emit(report):
                 f.write('- ' + l + '\n')
 
 
+import base64
+import subprocess
+import tempfile
+
+
+def _sh(args, inp=None):
+    r = subprocess.run(args, input=inp, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return r.returncode, r.stdout, r.stderr
+
+
+def decode_profile_entitlements(profile_content_b64):
+    """base64 .mobileprovision -> Entitlements dict (openssl smime ile)."""
+    der = base64.b64decode(profile_content_b64)
+    import plistlib
+    tmp = tempfile.mktemp(suffix='.mobileprovision')
+    with open(tmp, 'wb') as f:
+        f.write(der)
+    rc, out, err = _sh(['openssl', 'smime', '-inform', 'der', '-verify', '-noverify', '-in', tmp])
+    os.unlink(tmp)
+    if rc != 0:
+        return None
+    return plistlib.loads(out).get('Entitlements', {})
+
+
+def preflight():
+    """Tek seferlik dogrulama: ASC app adi, cert API, profil API ve profile App Group
+    girip girmedigini test eder. Gecici cert+profili sonunda temizler. Sir basmaz."""
+    report = []
+    status, body = api('GET', '/v1/apps?limit=1')
+    if status != 200:
+        report.append('AUTH FAIL HTTP %d' % status); emit2(report); sys.exit(1)
+    report.append('AUTH OK. team=%s' % (TEAM_ID or '(yok)'))
+
+    # 1) ASC app "AyuGram" olusturulabilir mi? (collision / API destegi)
+    app_name = os.environ.get('APP_NAME', 'AyuGram')
+    main = find_bundle(MAIN_BUNDLE)
+    if not main:
+        report.append('ASC app testi atlandi: %s bundle id yok' % MAIN_BUNDLE)
+    else:
+        attrs = {'name': app_name, 'primaryLocale': 'en-US', 'bundleId': MAIN_BUNDLE,
+                 'sku': MAIN_BUNDLE}
+        payload = {'data': {'type': 'apps', 'attributes': attrs,
+                            'relationships': {'bundleId': {'data': {'type': 'bundleIds', 'id': main['id']}}}}}
+        st, bd = api('POST', '/v1/apps', payload)
+        if st in (200, 201):
+            report.append('ASC app OLUSTURULDU: "%s" (id=%s)' % (app_name, bd.get('data', {}).get('id')))
+        else:
+            errs = '; '.join((e.get('title', '') + ': ' + e.get('detail', '')) for e in bd.get('errors', []))[:400]
+            report.append('ASC app POST HTTP %d: %s' % (st, errs or json.dumps(bd)[:300]))
+
+    # 2) APP_GROUPS capability'yi main + Share'e ac (atama degil, sadece toggle)
+    for suffix in ('', '.Share'):
+        b = find_bundle(MAIN_BUNDLE + suffix)
+        if b:
+            enable_cap(b['id'], 'APP_GROUPS', existing_caps(b['id']), report, MAIN_BUNDLE + suffix)
+
+    # 3) Cert API: RSA 2048 key + CSR -> IOS_DISTRIBUTION cert
+    keydir = tempfile.mkdtemp()
+    key_path = os.path.join(keydir, 'dist.key')
+    csr_path = os.path.join(keydir, 'dist.csr')
+    rc, out, err = _sh(['openssl', 'req', '-new', '-newkey', 'rsa:2048', '-nodes',
+                        '-keyout', key_path, '-out', csr_path,
+                        '-subj', '/CN=AyuGram Distribution/O=AyuGram/C=US'])
+    cert_id = None
+    if rc != 0:
+        report.append('CSR HATA: %s' % err.decode('utf-8', 'replace')[:200])
+    else:
+        with open(csr_path) as f:
+            csr = f.read()
+        for ctype in ('IOS_DISTRIBUTION', 'DISTRIBUTION'):
+            st, bd = api('POST', '/v1/certificates',
+                         {'data': {'type': 'certificates',
+                                   'attributes': {'certificateType': ctype, 'csrContent': csr}}})
+            if st in (200, 201):
+                cert_id = bd['data']['id']
+                report.append('Cert OLUSTURULDU: type=%s id=%s' % (ctype, cert_id))
+                break
+            else:
+                errs = '; '.join((e.get('detail', '')) for e in bd.get('errors', []))[:200]
+                report.append('Cert POST (%s) HTTP %d: %s' % (ctype, st, errs))
+
+    # 4) Profil API + App Group profile iciyor mu?
+    prof_id = None
+    if cert_id and main:
+        st, bd = api('POST', '/v1/profiles',
+                     {'data': {'type': 'profiles',
+                               'attributes': {'name': 'AyuGram Preflight AppStore', 'profileType': 'IOS_APP_STORE'},
+                               'relationships': {'bundleId': {'data': {'type': 'bundleIds', 'id': main['id']}},
+                                                 'certificates': {'data': [{'type': 'certificates', 'id': cert_id}]}}}})
+        if st in (200, 201):
+            prof_id = bd['data']['id']
+            content = bd['data']['attributes'].get('profileContent', '')
+            ent = decode_profile_entitlements(content) if content else None
+            if ent is None:
+                report.append('Profil OLUSTU (id=%s) ama entitlement cozulemedi' % prof_id)
+            else:
+                groups = ent.get('com.apple.security.application-groups')
+                want = 'group.' + MAIN_BUNDLE
+                report.append('Profil OLUSTU. app-groups=%s' % (groups if groups is not None else 'YOK'))
+                report.append('>>> App Group "%s" profilde: %s' % (want, 'EVET (API yetti!)' if groups and want in groups else 'HAYIR (manuel/Apple-ID oturumu gerekir)'))
+                report.append('Profil entitlement anahtarlari: %s' % ', '.join(sorted(ent.keys())))
+        else:
+            errs = '; '.join((e.get('detail', '')) for e in bd.get('errors', []))[:300]
+            report.append('Profil POST HTTP %d: %s' % (st, errs))
+
+    # 5) Temizlik: gecici profil + cert sil (hesabi kirletme)
+    if prof_id:
+        st, _ = api('DELETE', '/v1/profiles/%s' % prof_id)
+        report.append('Gecici profil silindi (HTTP %d)' % st)
+    if cert_id:
+        st, _ = api('DELETE', '/v1/certificates/%s' % cert_id)
+        report.append('Gecici cert iptal edildi (HTTP %d)' % st)
+
+    emit2(report)
+
+
+def emit2(report):
+    text = '\n'.join(report)
+    print(text)
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary:
+        with open(summary, 'a') as f:
+            f.write('### ASC preflight\n\n')
+            for l in report:
+                f.write('- ' + l + '\n')
+
+
 if __name__ == '__main__':
     cmd = sys.argv[1] if len(sys.argv) > 1 else 'bootstrap'
     if cmd == 'bootstrap':
         bootstrap()
+    elif cmd == 'preflight':
+        preflight()
     else:
         sys.exit('bilinmeyen komut: %s' % cmd)

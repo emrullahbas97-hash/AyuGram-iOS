@@ -18,6 +18,7 @@ on:
         options:
           - probe
           - bootstrap
+          - preflight
 
 permissions:
   contents: read
@@ -153,3 +154,15 @@ jobs:
         run: |
           set -euo pipefail
           python3 build-system/ci/asc_signing.py bootstrap
+
+      - name: ASC preflight (app name + cert + profile + app-group test)
+        if: inputs.mode == 'preflight'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APP_NAME: AyuGram
+        run: |
+          set -euo pipefail
+          python3 build-system/ci/asc_signing.py preflight
